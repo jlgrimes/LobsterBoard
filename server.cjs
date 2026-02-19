@@ -1198,6 +1198,76 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // GET /api/usage/claude-ratelimit - Anthropic Max subscription rate limit status
+  if (req.method === 'GET' && pathname === '/api/usage/claude-ratelimit') {
+    let apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+        const w = (cfg.widgets || []).find(w => w.type === 'claude-max-usage');
+        if (w && w.properties && w.properties.apiKey && w.properties.apiKey !== '__SECRET__') {
+          apiKey = w.properties.apiKey;
+        } else if (w) {
+          const secrets = getSecrets();
+          apiKey = secrets[w.id]?.apiKey || null;
+        }
+      } catch(e) {}
+    }
+    if (!apiKey) { sendJson(res, 200, { error: 'No API key configured. Add your Anthropic API key in the widget settings.' }); return; }
+    (async () => {
+      try {
+        // Make a minimal count_tokens request to get rate limit headers without using quota
+        const resp = await fetch('https://api.anthropic.com/v1/messages/count_tokens', {
+          method: 'POST',
+          headers: {
+            'anthropic-version': '2023-06-01',
+            'x-api-key': apiKey,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify({ model: 'claude-sonnet-4-20250514', messages: [{ role: 'user', content: 'hi' }] })
+        });
+        const rlHeaders = {};
+        for (const [key, value] of resp.headers.entries()) {
+          if (key.startsWith('anthropic-ratelimit')) {
+            rlHeaders[key] = value;
+          }
+        }
+        // Parse unified utilization if present (Max subscription)
+        const result = { headers: rlHeaders };
+        const u5h = rlHeaders['anthropic-ratelimit-unified-5h-utilization'];
+        const u7d = rlHeaders['anthropic-ratelimit-unified-7d-utilization'];
+        const r5h = rlHeaders['anthropic-ratelimit-unified-5h-reset'];
+        const r7d = rlHeaders['anthropic-ratelimit-unified-7d-reset'];
+        const status = rlHeaders['anthropic-ratelimit-unified-status'];
+        if (u5h !== undefined || u7d !== undefined) {
+          result.unified = {
+            status: status || 'unknown',
+            fiveHour: u5h !== undefined ? { utilization: parseFloat(u5h), reset: r5h ? new Date(parseInt(r5h) * 1000).toISOString() : null } : null,
+            sevenDay: u7d !== undefined ? { utilization: parseFloat(u7d), reset: r7d ? new Date(parseInt(r7d) * 1000).toISOString() : null } : null,
+          };
+        }
+        // Also parse per-minute rate limits
+        const rpmLimit = rlHeaders['anthropic-ratelimit-requests-limit'];
+        const rpmRemaining = rlHeaders['anthropic-ratelimit-requests-remaining'];
+        const itpmLimit = rlHeaders['anthropic-ratelimit-input-tokens-limit'];
+        const itpmRemaining = rlHeaders['anthropic-ratelimit-input-tokens-remaining'];
+        const otpmLimit = rlHeaders['anthropic-ratelimit-output-tokens-limit'];
+        const otpmRemaining = rlHeaders['anthropic-ratelimit-output-tokens-remaining'];
+        if (rpmLimit) {
+          result.perMinute = {
+            requests: { limit: parseInt(rpmLimit), remaining: parseInt(rpmRemaining) },
+            inputTokens: itpmLimit ? { limit: parseInt(itpmLimit), remaining: parseInt(itpmRemaining) } : null,
+            outputTokens: otpmLimit ? { limit: parseInt(otpmLimit), remaining: parseInt(otpmRemaining) } : null,
+          };
+        }
+        sendJson(res, 200, result);
+      } catch (e) {
+        sendJson(res, 200, { error: e.message });
+      }
+    })();
+    return;
+  }
+
   // GET /api/usage/claude - Anthropic Claude usage proxy
   if (req.method === 'GET' && pathname === '/api/usage/claude') {
     let apiKey = process.env.ANTHROPIC_ADMIN_KEY;

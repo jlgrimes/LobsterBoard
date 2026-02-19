@@ -1105,6 +1105,114 @@ const WIDGETS = {
     `
   },
 
+  'claude-max-usage': {
+    name: 'Claude Max Usage',
+    icon: '🟣',
+    category: 'small',
+    description: 'Shows Claude Max subscription usage (5-hour and 7-day utilization bars). Requires your Anthropic API key (not Admin key).',
+    defaultWidth: 350,
+    defaultHeight: 200,
+    hasApiKey: true,
+    apiKeyName: 'ANTHROPIC_API_KEY',
+    hideApiKeyVar: true,
+    properties: {
+      title: 'Claude Max',
+      refreshInterval: 120,
+      apiKeyNote: ''
+    },
+    preview: `<div style="padding:8px;">
+      <div style="font-size:11px;color:#a371f7;margin-bottom:6px;">Claude Max</div>
+      <div style="margin-bottom:4px;font-size:11px;">5-Hour <span style="color:#58a6ff;">18%</span></div>
+      <div style="background:#21262d;border-radius:4px;height:8px;margin-bottom:8px;"><div style="background:#a371f7;height:100%;width:18%;border-radius:4px;"></div></div>
+      <div style="margin-bottom:4px;font-size:11px;">7-Day <span style="color:#58a6ff;">42%</span></div>
+      <div style="background:#21262d;border-radius:4px;height:8px;"><div style="background:#a371f7;height:100%;width:42%;border-radius:4px;"></div></div>
+    </div>`,
+    generateHtml: (props) => `
+      <div class="dash-card" id="widget-${props.id}" style="height:100%;">
+        <div class="dash-card-head">
+          <span class="dash-card-title">🟣 ${props.title || 'Claude Max'}</span>
+          <span id="${props.id}-status" style="font-size:calc(10px * var(--font-scale, 1));margin-left:auto;"></span>
+        </div>
+        <div class="dash-card-body" style="display:flex;flex-direction:column;justify-content:center;gap:10px;padding:8px 12px;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
+              <span style="font-size:calc(12px * var(--font-scale, 1));color:#e6edf3;">5-Hour Window</span>
+              <span id="${props.id}-5h-pct" style="font-size:calc(13px * var(--font-scale, 1));color:#58a6ff;font-weight:600;">—</span>
+            </div>
+            <div style="background:#21262d;border-radius:4px;height:10px;overflow:hidden;">
+              <div id="${props.id}-5h-bar" style="height:100%;width:0%;border-radius:4px;transition:width 0.6s ease, background 0.3s ease;background:#a371f7;"></div>
+            </div>
+            <div id="${props.id}-5h-reset" style="font-size:calc(10px * var(--font-scale, 1));color:#6e7681;margin-top:2px;"></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
+              <span style="font-size:calc(12px * var(--font-scale, 1));color:#e6edf3;">7-Day Window</span>
+              <span id="${props.id}-7d-pct" style="font-size:calc(13px * var(--font-scale, 1));color:#58a6ff;font-weight:600;">—</span>
+            </div>
+            <div style="background:#21262d;border-radius:4px;height:10px;overflow:hidden;">
+              <div id="${props.id}-7d-bar" style="height:100%;width:0%;border-radius:4px;transition:width 0.6s ease, background 0.3s ease;background:#a371f7;"></div>
+            </div>
+            <div id="${props.id}-7d-reset" style="font-size:calc(10px * var(--font-scale, 1));color:#6e7681;margin-top:2px;"></div>
+          </div>
+        </div>
+      </div>`,
+    generateJs: (props) => `
+      function barColor(pct) {
+        if (pct >= 90) return '#f85149';
+        if (pct >= 70) return '#d29922';
+        return '#a371f7';
+      }
+      function timeUntil(iso) {
+        if (!iso) return '';
+        var diff = new Date(iso) - new Date();
+        if (diff <= 0) return 'resetting...';
+        var h = Math.floor(diff / 3600000);
+        var m = Math.floor((diff % 3600000) / 60000);
+        return 'resets in ' + (h > 0 ? h + 'h ' : '') + m + 'm';
+      }
+      async function update_${props.id.replace(/-/g, '_')}() {
+        try {
+          var res = await fetch('/api/usage/claude-ratelimit');
+          var data = await res.json();
+          var statusEl = document.getElementById('${props.id}-status');
+          if (data.error) {
+            document.getElementById('${props.id}-5h-pct').textContent = '⚠️';
+            document.getElementById('${props.id}-7d-pct').textContent = data.error;
+            return;
+          }
+          if (data.unified) {
+            var u = data.unified;
+            statusEl.textContent = u.status === 'allowed' ? '✅' : '⛔ ' + u.status;
+            if (u.fiveHour) {
+              var pct5 = Math.round(u.fiveHour.utilization * 100);
+              document.getElementById('${props.id}-5h-pct').textContent = pct5 + '%';
+              var bar5 = document.getElementById('${props.id}-5h-bar');
+              bar5.style.width = Math.min(pct5, 100) + '%';
+              bar5.style.background = barColor(pct5);
+              document.getElementById('${props.id}-5h-reset').textContent = timeUntil(u.fiveHour.reset);
+            }
+            if (u.sevenDay) {
+              var pct7 = Math.round(u.sevenDay.utilization * 100);
+              document.getElementById('${props.id}-7d-pct').textContent = pct7 + '%';
+              var bar7 = document.getElementById('${props.id}-7d-bar');
+              bar7.style.width = Math.min(pct7, 100) + '%';
+              bar7.style.background = barColor(pct7);
+              document.getElementById('${props.id}-7d-reset').textContent = timeUntil(u.sevenDay.reset);
+            }
+          } else {
+            document.getElementById('${props.id}-5h-pct').textContent = 'N/A';
+            document.getElementById('${props.id}-7d-pct').textContent = 'Not a Max subscription?';
+          }
+        } catch (e) {
+          document.getElementById('${props.id}-5h-pct').textContent = '—';
+          document.getElementById('${props.id}-7d-pct').textContent = 'Error';
+        }
+      }
+      update_${props.id.replace(/-/g, '_')}();
+      setInterval(update_${props.id.replace(/-/g, '_')}, ${Math.max((props.refreshInterval || 120), 60) * 1000});
+    `
+  },
+
   /* DROPPED: OpenAI Usage - requires Admin API key which is not available on all plans
   'ai-usage-openai': { ... },
   */
